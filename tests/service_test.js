@@ -105,6 +105,33 @@ async function run() {
   assert(phoneEvents.some(e => e.type === 'update' && e.data && e.data.i_rear_level === 3), 'phone got the update');
   console.log('phone set rear level ->', mock.state.SETTING_VIEW_INFO.i_rear_level);
 
+  // a big jump is walked one step at a time and reaches the target
+  phoneEvents.length = 0;
+  let t0 = Date.now();
+  res = await request('POST', '/api/set', { msg: 'SETTING_VIEW_INFO', data: { i_woofer_level: 5 } });
+  while (mock.state.SETTING_VIEW_INFO.i_woofer_level !== 5 && Date.now() - t0 < 8000) await wait(50);
+  assert.equal(mock.state.SETTING_VIEW_INFO.i_woofer_level, 5, 'woofer stepped from -3 to +5');
+  await wait(200);
+  const steps = phoneEvents.filter(e => e.type === 'update' && e.data && 'i_woofer_level' in e.data).map(e => e.data.i_woofer_level);
+  console.log('woofer -3 -> +5 in', Date.now() - t0, 'ms, phone saw', steps.join(' '));
+  assert(phoneEvents.some(e => e.final && e.data.i_woofer_level === 5), 'final update sent');
+
+  // asking past the maximum stops at the maximum
+  res = await request('POST', '/api/set', { msg: 'SETTING_VIEW_INFO', data: { i_rear_level: 20 } });
+  t0 = Date.now();
+  while (mock.state.SETTING_VIEW_INFO.i_rear_level !== 6 && Date.now() - t0 < 8000) await wait(50);
+  assert.equal(mock.state.SETTING_VIEW_INFO.i_rear_level, 6, 'rear clamped to +6');
+
+  // a level the soundbar won't change: gives up and reports the real value
+  mock.frozen.add('i_center_level');
+  phoneEvents.length = 0;
+  res = await request('POST', '/api/set', { msg: 'SETTING_VIEW_INFO', data: { i_center_level: 4 } });
+  await wait(3500);
+  const fin = phoneEvents.find(e => e.final && e.data && 'i_center_level' in e.data);
+  assert(fin && fin.data.i_center_level === 1, 'gave up and reported the real centre level');
+  console.log('stuck level: gave up and reported', fin.data.i_center_level);
+  mock.frozen.delete('i_center_level');
+
   res = await request('POST', '/api/set', { msg: 'FACTORY_SET_REQ', data: {} });
   assert.equal(res.status, 400);
 

@@ -14,6 +14,7 @@ const state = {
   PLAY_INFO: { i_stream_type: 0, b_isplaying: false }
 };
 const received = [];
+const frozen = new Set();   // keys the fake soundbar refuses to change
 const sockets = new Set();
 function start(port, host, cb) {
   const server = net.createServer(sock => {
@@ -24,13 +25,22 @@ function start(port, host, cb) {
       received.push(m);
       if (m.cmd === 'get' && state[m.msg]) sock.write(sb.encode({ msg: m.msg, cmd: 'notibyget', data: state[m.msg], result: 'ok' }));
       if (m.cmd === 'set' && m.data) {
-        Object.assign(state[m.msg] || (state[m.msg] = {}), m.data);
-        sock.write(sb.encode({ msg: m.msg, cmd: 'notibyset', data: m.data, result: 'ok' }));
+        const target = state[m.msg] || (state[m.msg] = {});
+        const applied = {};
+        Object.keys(m.data).forEach(k => {
+          let v = m.data[k];
+          if (frozen.has(k)) v = target[k];
+          // Like the real SN11RG: a speaker level only moves one step per command.
+          else if (/_level$/.test(k) && typeof target[k] === 'number' && typeof v === 'number') v = target[k] + Math.sign(v - target[k]);
+          target[k] = v;
+          applied[k] = v;
+        });
+        sock.write(sb.encode({ msg: m.msg, cmd: 'notibyset', data: applied, result: 'ok' }));
       }
     });
     sock.on('data', d => p.push(d));
   });
   server.listen(port, host, cb);
-  return { server, state, received, dropAll: () => sockets.forEach(s => s.destroy()) };
+  return { server, state, received, frozen, dropAll: () => sockets.forEach(s => s.destroy()) };
 }
 module.exports = { start };

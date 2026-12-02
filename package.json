@@ -1,6 +1,6 @@
 {
   "name": "sn11rg-soundbar",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "private": true,
   "description": "webOS homebrew app to control an LG SN11RG soundbar from an LG TV",
   "scripts": {

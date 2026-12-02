@@ -112,6 +112,15 @@ bar.on('update', function (msg, data) {
   tuner.push({ type: 'update', msg: msg, data: data });
 });
 
+// A speaker level has finished moving (or stopped moving): tell the screens
+// the real value, even if they're still showing the level they asked for.
+bar.on('levelDone', function (msg, key, value) {
+  var data = {};
+  data[key] = value;
+  broadcast({ type: 'update', msg: msg, data: data, final: true });
+  tuner.push({ type: 'update', msg: msg, data: data, final: true });
+});
+
 // ---------- methods ----------
 
 var events = service.register('events');

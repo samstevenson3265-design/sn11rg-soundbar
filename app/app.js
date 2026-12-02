@@ -114,7 +114,7 @@
     } else if (res.type === 'status') {
       setStatus(res);
     } else if (res.type === 'update') {
-      applyUpdate(res.msg, res.data || {});
+      applyUpdate(res.msg, res.data || {}, res.final);
     } else if (res.type === 'play') {
       playClip(res.clip);
     } else if (res.type === 'stop') {
@@ -135,11 +135,19 @@
     }
   }
 
-  function applyUpdate(msg, data) {
+  // While a change is on its way, keep showing the value asked for until the
+  // soundbar reports it, the service says it has finished, or 10 seconds pass.
+  function applyUpdate(msg, data, final) {
     var cur = S.d[msg] || (S.d[msg] = {});
     var now = Date.now();
     Object.keys(data).forEach(function (k) {
-      if ((locks[msg + '.' + k] || 0) > now) return;
+      var id = msg + '.' + k;
+      var lock = locks[id];
+      if (lock) {
+        if (pending[id]) return;
+        if (!final && now < lock.until && data[k] !== lock.target) return;
+        delete locks[id];
+      }
       cur[k] = data[k];
     });
   }
@@ -153,16 +161,16 @@
     }
     var id = msg + '.' + key;
     (S.d[msg] || (S.d[msg] = {}))[key] = value;
-    locks[id] = Date.now() + 60000;
+    locks[id] = { until: Infinity, target: value };
     clearTimeout(pending[id]);
     pending[id] = setTimeout(function () {
       delete pending[id];
       var data = {};
       data[key] = S.d[msg][key];
+      locks[id] = { until: Date.now() + 10000, target: data[key] };
       luna('set', { msg: msg, data: data }, function (res) {
         if (!res.returnValue) toast(res.errorText || 'Could not change that');
       });
-      locks[id] = Date.now() + 700;
     }, delay || 0);
     render();
   }

@@ -81,6 +81,8 @@ function Soundbar() {
   this.wanted = false;         // true while someone wants us connected
   this.retryTimer = null;
   this.pollTimer = null;
+  this.targets = {};           // "MSG.key" -> level we're stepping towards
+  this.stepping = {};          // "MSG.key" -> true while a step is in flight
 }
 util.inherits(Soundbar, EventEmitter);
 
@@ -117,6 +119,8 @@ Soundbar.prototype.disconnect = function () {
 Soundbar.prototype._teardown = function () {
   clearTimeout(this.retryTimer);
   clearInterval(this.pollTimer);
+  this.targets = {};
+  this.stepping = {};
   if (this.socket) {
     var s = this.socket;
     this.socket = null;
@@ -194,12 +198,82 @@ Soundbar.prototype.refresh = function () {
 };
 
 // Change a setting, then ask the soundbar what it actually stored.
+// Speaker levels (any *_level number) are walked one step at a time,
+// because the soundbar only moves a level by one step per command.
 Soundbar.prototype.set = function (msg, data) {
   var self = this;
-  if (!this.send({ cmd: 'set', msg: msg, data: data })) return false;
-  this._merge(msg, data);
-  setTimeout(function () { self.send({ cmd: 'get', msg: msg }); }, 400);
+  if (!this.socket || this.status !== 'connected') return false;
+  var direct = {};
+  var hasDirect = false;
+  Object.keys(data).forEach(function (k) {
+    if (/_level$/.test(k) && typeof data[k] === 'number') self._stepTo(msg, k, Math.round(data[k]));
+    else { direct[k] = data[k]; hasDirect = true; }
+  });
+  if (hasDirect) {
+    this.send({ cmd: 'set', msg: msg, data: direct });
+    this._merge(msg, direct);
+    setTimeout(function () { self.send({ cmd: 'get', msg: msg }); }, 400);
+  }
   return true;
+};
+
+Soundbar.prototype._stepTo = function (msg, key, target) {
+  var st = this.state[msg] || {};
+  var base = key.replace(/^i_/, '').replace(/_level$/, '');
+  var lo = st['i_' + base + '_min'], hi = st['i_' + base + '_max'];
+  if (typeof lo === 'number') target = Math.max(lo, target);
+  if (typeof hi === 'number') target = Math.min(hi, target);
+  var id = msg + '.' + key;
+  this.targets[id] = { msg: msg, key: key, target: target };
+  if (!this.stepping[id]) this._step(id, 0);
+};
+
+Soundbar.prototype._step = function (id, stalls) {
+  var self = this;
+  var t = this.targets[id];
+  if (!t || this.status !== 'connected') { delete this.stepping[id]; return; }
+  var cur = (this.state[t.msg] || {})[t.key];
+  var data = {};
+
+  if (typeof cur !== 'number') {
+    // We don't know where it is yet: send the target as-is and re-read.
+    delete this.targets[id];
+    delete this.stepping[id];
+    data[t.key] = t.target;
+    this.send({ cmd: 'set', msg: t.msg, data: data });
+    setTimeout(function () { self.send({ cmd: 'get', msg: t.msg }); }, 400);
+    return;
+  }
+
+  if (cur === t.target) {
+    delete this.targets[id];
+    delete this.stepping[id];
+    this.emit('levelDone', t.msg, t.key, cur, true);
+    return;
+  }
+
+  this.stepping[id] = true;
+  data[t.key] = cur + (t.target > cur ? 1 : -1);
+  this.send({ cmd: 'set', msg: t.msg, data: data });
+
+  var waited = 0;
+  (function check() {
+    if (!self.targets[id] || self.status !== 'connected') { delete self.stepping[id]; return; }
+    var now = (self.state[t.msg] || {})[t.key];
+    if (now !== cur) return self._step(id, 0);       // it moved: carry on from wherever it is now
+    waited += 100;
+    if (waited === 300) self.send({ cmd: 'get', msg: t.msg });
+    if (waited >= 900) {
+      if (stalls >= 2) {                              // three tries with no change: give up
+        delete self.targets[id];
+        delete self.stepping[id];
+        self.emit('levelDone', t.msg, t.key, now, false);
+        return;
+      }
+      return self._step(id, stalls + 1);
+    }
+    setTimeout(check, 100);
+  })();
 };
 
 Soundbar.prototype.testTone = function () {
