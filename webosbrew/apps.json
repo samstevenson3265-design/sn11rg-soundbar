@@ -15,17 +15,17 @@
       "pool": "main",
       "manifest": {
         "id": "com.sam.sn11rg",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "type": "web",
         "title": "Soundbar",
         "appDescription": "Control an LG SN11RG soundbar from the TV.",
         "iconUri": "https://raw.githubusercontent.com/samstevenson3265-design/sn11rg-soundbar/main/webosbrew/icon160.png",
         "sourceUrl": "https://github.com/samstevenson3265-design/sn11rg-soundbar",
         "rootRequired": false,
-        "ipkUrl": "https://raw.githubusercontent.com/samstevenson3265-design/sn11rg-soundbar/main/webosbrew/com.sam.sn11rg_1.0.0_all.ipk",
-        "ipkSize": 28970,
+        "ipkUrl": "https://raw.githubusercontent.com/samstevenson3265-design/sn11rg-soundbar/main/webosbrew/com.sam.sn11rg_1.1.0_all.ipk",
+        "ipkSize": 958026,
         "ipkHash": {
-          "sha256": "ea0a95a90b8d47c3cae0f7a68b9f681b0dccf300488cf2ddb7434c0f184e4cff"
+          "sha256": "82b1ae210af542e13d7b1ad0a55f7ca4af4691e0423b562a1e3664adf8abb202"
         }
       }
     }

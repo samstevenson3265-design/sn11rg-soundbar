@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1020">
+<title>Speaker tuning</title>
+<style>
+  :root {
+    --bg: #0b1020; --card: #141b2e; --card2: #1b2440; --text: #e9eef8; --muted: #8f9bb8;
+    --accent: #3fd0c2; --on: #49d17d; --warn: #f2b84b; --bad: #ef6a6a; --track: #2a3554;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 17px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    padding: max(16px, env(safe-area-inset-top)) 16px max(28px, env(safe-area-inset-bottom));
+  }
+  header { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+  h1 { font-size: 24px; margin: 0; }
+  #sub { color: var(--muted); font-size: 15px; margin-top: 2px; }
+  .pill { display: flex; align-items: center; gap: 8px; background: var(--card); border-radius: 20px; padding: 7px 12px; font-size: 14px; white-space: nowrap; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+  .pill.connected .dot { background: var(--on); }
+  .pill.connecting .dot { background: var(--warn); }
+  .pill.problem .dot { background: var(--bad); }
+  .card { background: var(--card); border-radius: 16px; padding: 16px; margin-bottom: 14px; }
+  h2 { font-size: 18px; margin: 0 0 10px; }
+  ol { margin: 0 0 12px; padding-left: 22px; }
+  li { margin-bottom: 6px; }
+  .small { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+  button { font: inherit; color: var(--text); border: none; border-radius: 12px; cursor: pointer; }
+  .secondary { width: 100%; background: var(--card2); padding: 12px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .clip { background: var(--card2); padding: 14px 10px; text-align: left; min-height: 74px; }
+  .clip b { display: block; font-size: 16px; }
+  .clip span { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+  .clip.playing { background: var(--accent); color: #062521; }
+  .clip.playing span { color: #0d4943; }
+  .stop { width: 100%; margin-top: 10px; padding: 13px; background: #3a2230; color: #ffd3d3; font-weight: 700; }
+  .link { background: none; color: var(--accent); padding: 10px 0 0; font-size: 15px; }
+  .level { padding: 10px 0; border-top: 1px solid #222c47; }
+  .level:first-child { border-top: none; padding-top: 0; }
+  .level .top { display: flex; justify-content: space-between; align-items: baseline; }
+  .level .name { font-weight: 600; }
+  .level .hint { color: var(--muted); font-size: 13px; }
+  .level .val { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .level.missing .val { color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+  .row button { width: 44px; height: 44px; border-radius: 50%; background: var(--card2); font-size: 22px; flex: none; }
+  input[type=range] { flex: 1; accent-color: var(--accent); height: 32px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  pre { white-space: pre-wrap; word-break: break-all; font-size: 12px; color: #cdd6ea; margin: 10px 0 0; }
+  footer { color: var(--muted); font-size: 14px; text-align: center; margin-top: 8px; }
+  #toast {
+    position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    background: #26314f; padding: 10px 18px; border-radius: 20px; font-size: 15px; opacity: 0;
+    transition: opacity .2s; pointer-events: none; max-width: 90vw; text-align: center;
+  }
+  #toast.show { opacity: 1; }
+  .err { color: var(--bad); }
+</style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Speaker tuning</h1>
+      <div id="sub">Soundbar</div>
+    </div>
+    <div id="status" class="pill"><span class="dot"></span><span id="statusText">Connecting…</span></div>
+  </header>
+
+  <section class="card">
+    <h2>How to tune</h2>
+    <ol>
+      <li>Sit where you normally watch, at your usual volume.</li>
+      <li>Play <b>Front left</b>. That's your reference.</li>
+      <li>Play each other sound and move its slider until it sounds as loud as Front left.</li>
+    </ol>
+    <button id="prep" class="secondary">Set Standard mode and turn off Neural:X</button>
+    <p class="small">Stops the soundbar spreading the test sound to other speakers. Switch them back afterwards if you like.</p>
+  </section>
+
+  <section class="card">
+    <h2>Test sounds</h2>
+    <div class="grid" id="clips"></div>
+    <button id="stop" class="stop">Stop</button>
+    <p id="playMsg" class="small"></p>
+    <button id="tone" class="link">Play the soundbar's own test tone instead</button>
+  </section>
+
+  <section class="card">
+    <h2>Speaker levels</h2>
+    <div id="levels"></div>
+    <p class="small">The surround sounds come from the side or the rear speakers. Use the slider for whichever you hear.</p>
+  </section>
+
+  <section class="card">
+    <h2>Lip-sync delay</h2>
+    <div id="delay"></div>
+    <p class="small">One delay for all speakers. Higher numbers make the sound come later.</p>
+  </section>
+
+  <section class="card">
+    <details>
+      <summary>Everything the soundbar reports</summary>
+      <pre id="raw"></pre>
+    </details>
+  </section>
+
+  <footer>Keep the Soundbar app open on the TV while you tune.</footer>
+  <div id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  var CLIPS = [
+    { id: 'front-left', name: 'Front left', note: 'Reference' },
+    { id: 'centre', name: 'Centre', note: 'Centre slider' },
+    { id: 'front-right', name: 'Front right', note: 'Should match front left' },
+    { id: 'subwoofer', name: 'Subwoofer', note: 'Subwoofer slider' },
+    { id: 'surround-left', name: 'Surround left', note: 'Side or Rear slider' },
+    { id: 'surround-right', name: 'Surround right', note: 'Side or Rear slider' }
+  ];
+
+  // Level settings we know about, in the order the LG app shows them.
+  var KNOWN = [
+    { key: 'i_woofer_level', label: 'Subwoofer', min: -15, max: 6, always: true },
+    { key: 'i_center_level', label: 'Centre', hint: 'Dialogue', min: -6, max: 6, always: true },
+    { key: 'i_top_level', label: 'Overhead', hint: 'Up-firing speakers on the bar', min: -6, max: 6, always: true },
+    { key: 'i_side_level', label: 'Side', min: -6, max: 6 },
+    { key: 'i_rear_level', label: 'Rear', min: -6, max: 6, always: true },
+    { key: 'i_rear_top_level', label: 'Rear overhead', min: -6, max: 6 }
+  ];
+  var GUESS = { side: 'Side', wide: 'Side', rear_top: 'Rear overhead', top_rear: 'Rear overhead', rear_height: 'Rear overhead', rtop: 'Rear overhead' };
+
+  var S = { status: 'idle', host: null, error: null, d: {}, playing: null, playError: null, link: 'connecting' };
+  var locks = {};
+  var pending = {};
+
+  function $(id) { return document.getElementById(id); }
+  function get(msg, key) { var m = S.d[msg]; return m ? m[key] : undefined; }
+  function num(v, f) { return typeof v === 'number' && isFinite(v) ? v : f; }
+  function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function fmtDb(v) { return v === undefined ? '—' : (v > 0 ? '+' + v : v < 0 ? '−' + Math.abs(v) : '0') + ' dB'; }
+
+  var toastTimer;
+  function toast(t) {
+    var el = $('toast'); el.textContent = t; el.className = 'show';
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.className = ''; }, 2500);
+  }
+
+  function post(path, body) {
+    return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+      .then(function (r) { return r.json().catch(function () { return { ok: r.ok }; }); })
+      .then(function (j) { if (!j.ok) toast(j.error || 'That didn\'t work'); return j; })
+      .catch(function () { toast('Can\'t reach the TV'); return { ok: false }; });
+  }
+
+  // ---------- data ----------
+
+  function applyUpdate(msg, data) {
+    var cur = S.d[msg] || (S.d[msg] = {});
+    var now = Date.now();
+    Object.keys(data || {}).forEach(function (k) {
+      if ((locks[msg + '.' + k] || 0) > now) return;
+      cur[k] = data[k];
+    });
+  }
+
+  function setValue(msg, key, value, delay) {
+    var id = msg + '.' + key;
+    (S.d[msg] || (S.d[msg] = {}))[key] = value;
+    locks[id] = Date.now() + 60000;
+    clearTimeout(pending[id]);
+    pending[id] = setTimeout(function () {
+      var data = {}; data[key] = S.d[msg][key];
+      post('/api/set', { msg: msg, data: data });
+      locks[id] = Date.now() + 800;
+    }, delay || 0);
+  }
+
+  function levelList() {
+    var st = S.d.SETTING_VIEW_INFO || {};
+    var out = [];
+    var seen = {};
+    KNOWN.forEach(function (k) {
+      seen[k.key] = true;
+      if (k.always || st[k.key] !== undefined) out.push(k);
+    });
+    Object.keys(st).forEach(function (key) {
+      var m = /^i_(.+)_level$/.exec(key);
+      if (!m || seen[key]) return;
+      var name = m[1];
+      out.push({ key: key, label: GUESS[name] || name.replace(/_/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); }), min: -6, max: 6 });
+    });
+    return out.map(function (k) {
+      var base = k.key.replace(/^i_/, '').replace(/_level$/, '');
+      return {
+        key: k.key, label: k.label, hint: k.hint,
+        min: num(st['i_' + base + '_min'], k.min),
+        max: num(st['i_' + base + '_max'], k.max),
+        value: st[k.key]
+      };
+    });
+  }
+
+  // ---------- drawing ----------
+
+  var built = { levels: '', delay: false };
+
+  function draw() {
+    var name = get('SPK_LIST_VIEW_INFO', 's_user_name') || get('SETTING_VIEW_INFO', 's_user_name');
+    var vol = get('SPK_LIST_VIEW_INFO', 'i_vol');
+    $('sub').textContent = (name || 'Soundbar') + (vol !== undefined ? ' · volume ' + vol : '');
+
+    var pill = $('status');
+    var text, cls;
+    if (S.link === 'lost') { text = 'Can\'t reach the TV'; cls = 'problem'; }
+    else if (S.status === 'connected') { text = 'Connected'; cls = 'connected'; }
+    else if (S.status === 'connecting') { text = 'Connecting…'; cls = 'connecting'; }
+    else if (S.status === 'reconnecting') { text = 'Soundbar offline'; cls = 'problem'; }
+    else { text = 'Not connected'; cls = ''; }
+    pill.className = 'pill ' + cls;
+    $('statusText').textContent = text;
+
+    $('clips').innerHTML = CLIPS.map(function (c) {
+      return '<button class="clip' + (S.playing === c.id ? ' playing' : '') + '" data-clip="' + c.id + '"><b>' +
+        esc(c.name) + '</b><span>' + (S.playing === c.id ? 'Playing — tap to stop' : esc(c.note)) + '</span></button>';
+    }).join('');
+    $('playMsg').innerHTML = S.playError ? '<span class="err">' + esc(S.playError) + '</span>' : '';
+
+    drawLevels();
+    drawDelay();
+    $('raw').textContent = JSON.stringify({ status: S.status, host: S.host, error: S.error, reported: S.d }, null, 2);
+  }
+
+  function drawLevels() {
+    var list = levelList();
+    var sig = list.map(function (l) { return l.key + l.min + l.max; }).join('|');
+    var box = $('levels');
+    if (sig !== built.levels) {
+      built.levels = sig;
+      box.innerHTML = list.map(function (l) {
+        return '<div class="level" data-key="' + l.key + '"><div class="top"><span><span class="name">' + esc(l.label) + '</span>' +
+          (l.hint ? ' <span class="hint">' + esc(l.hint) + '</span>' : '') + '</span><span class="val"></span></div>' +
+          '<div class="row"><button data-step="-1">−</button>' +
+          '<input type="range" min="' + l.min + '" max="' + l.max + '" step="1">' +
+          '<button data-step="1">+</button></div></div>';
+      }).join('');
+    }
+    list.forEach(function (l) {
+      var el = box.querySelector('[data-key="' + l.key + '"]');
+      if (!el) return;
+      var input = el.querySelector('input');
+      if (document.activeElement !== input) input.value = num(l.value, 0);
+      el.querySelector('.val').textContent = fmtDb(l.value);
+      el.className = 'level' + (l.value === undefined ? ' missing' : '');
+    });
+  }
+
+  function drawDelay() {
+    var box = $('delay');
+    if (!built.delay) {
+      built.delay = true;
+      box.innerHTML = '<div class="level" data-key="i_av_sync"><div class="top"><span class="name">Delay</span><span class="val"></span></div>' +
+        '<div class="row"><button data-step="-1">−</button><input type="range" min="0" max="300" step="1">' +
+        '<button data-step="1">+</button></div></div>';
+    }
+    var v = get('SETTING_VIEW_INFO', 'i_av_sync');
+    var input = box.querySelector('input');
+    if (document.activeElement !== input) input.value = num(v, 0);
+    box.querySelector('.val').textContent = v === undefined ? '—' : String(v);
+  }
+
+  // ---------- events ----------
+
+  function sliderChange(container, key, value) {
+    var input = container.querySelector('input');
+    var v = Math.max(Number(input.min), Math.min(Number(input.max), value));
+    input.value = v;
+    setValue('SETTING_VIEW_INFO', key, v, 250);
+    draw();
+  }
+
+  function wireSliders(box) {
+    box.addEventListener('input', function (e) {
+      var lvl = e.target.closest('.level');
+      if (lvl) sliderChange(lvl, lvl.getAttribute('data-key'), Number(e.target.value));
+    });
+    box.addEventListener('click', function (e) {
+      var step = e.target.getAttribute('data-step');
+      var lvl = e.target.closest('.level');
+      if (!step || !lvl) return;
+      var key = lvl.getAttribute('data-key');
+      var cur = num(get('SETTING_VIEW_INFO', key), 0);
+      sliderChange(lvl, key, cur + Number(step));
+    });
+  }
+  wireSliders($('levels'));
+  wireSliders($('delay'));
+
+  $('clips').addEventListener('click', function (e) {
+    var b = e.target.closest('.clip');
+    if (!b) return;
+    var id = b.getAttribute('data-clip');
+    if (S.playing === id) post('/api/stop');
+    else post('/api/play', { clip: id });
+  });
+  $('stop').addEventListener('click', function () { post('/api/stop'); });
+  $('tone').addEventListener('click', function () { post('/api/testtone').then(function (j) { if (j.ok) toast('Test tone sent'); }); });
+  $('prep').addEventListener('click', function () {
+    Promise.all([
+      post('/api/set', { msg: 'EQ_VIEW_INFO', data: { i_curr_eq: 0 } }),
+      post('/api/set', { msg: 'SETTING_VIEW_INFO', data: { b_neuralx: false } })
+    ]).then(function (r) { if (r[0].ok && r[1].ok) toast('Ready to tune'); });
+  });
+
+  function handle(ev) {
+    if (ev.type === 'snapshot') {
+      S.d = {};
+      Object.keys(ev.state || {}).forEach(function (m) { applyUpdate(m, ev.state[m]); });
+      S.status = ev.status; S.host = ev.host; S.error = ev.error;
+      S.playing = ev.playing || null; S.playError = ev.playError || null;
+    } else if (ev.type === 'status') {
+      S.status = ev.status; S.host = ev.host; S.error = ev.error;
+    } else if (ev.type === 'update') {
+      applyUpdate(ev.msg, ev.data);
+    } else if (ev.type === 'playing') {
+      S.playing = ev.playing || null; S.playError = ev.playError || null;
+    }
+    draw();
+  }
+
+  function listen() {
+    if (!window.EventSource) {
+      setInterval(function () {
+        fetch('/api/state').then(function (r) { return r.json(); }).then(function (j) { S.link = 'ok'; handle(j); })
+          .catch(function () { S.link = 'lost'; draw(); });
+      }, 1500);
+      return;
+    }
+    var es = new EventSource('/api/events');
+    es.onopen = function () { S.link = 'ok'; draw(); };
+    es.onmessage = function (m) { S.link = 'ok'; try { handle(JSON.parse(m.data)); } catch (e) { /* ignore */ } };
+    es.onerror = function () { S.link = 'lost'; draw(); };
+  }
+
+  draw();
+  listen();
+})();
+</script>
+</body>
+</html>

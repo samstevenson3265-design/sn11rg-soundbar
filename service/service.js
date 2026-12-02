@@ -1,20 +1,26 @@
 /*
  * webOS background service for the Soundbar app.
- * The TV app talks to this over luna; this talks to the soundbar over TCP.
+ * The TV app talks to this over luna; this talks to the soundbar over TCP,
+ * and runs a small web server so a phone can tune speaker levels.
  *
- *   events  (subscribe)  live status + everything the soundbar reports
- *   connect {host}       set / change the soundbar address
- *   reconnect            drop and re-open the connection
- *   set     {msg, data}  change a setting
- *   testTone             play the soundbar's built-in test tone
- *   refresh              ask the soundbar for everything again
- *   scan                 look for soundbars on the TV's network
+ *   events      (subscribe)  live status, soundbar data, and play/stop requests for the TV app
+ *   connect     {host}       set / change the soundbar address
+ *   reconnect                drop and re-open the connection
+ *   set         {msg, data}  change a setting
+ *   testTone                 play the soundbar's built-in test tone
+ *   refresh                  ask the soundbar for everything again
+ *   scan                     look for soundbars on the TV's network
+ *   tuneInfo                 address of the phone tuning page
+ *   play        {clip}       ask the TV app to play a speaker test clip
+ *   stop                     stop the test clip
+ *   playerState {clip, error} the TV app reports what it's actually playing
  */
 'use strict';
 
 var pkg = require('./package.json');
 var Service = require('webos-service');
 var sb = require('./soundbar');
+var tuning = require('./tuner');
 
 var service = new Service(pkg.name);
 var bar = new sb.Soundbar();
@@ -26,6 +32,7 @@ var SETTABLE = {
   EQ_VIEW_INFO: true,
   FUNC_VIEW_INFO: true
 };
+function canSet(msg) { return SETTABLE[msg] === true; }
 
 // ---------- keep the service running while the app is open ----------
 
@@ -64,12 +71,45 @@ function broadcast(payload) {
   });
 }
 
+// ---------- test clips ----------
+
+var player = { clip: null, error: null };
+
+function setPlaying(clip, error) {
+  player.clip = clip || null;
+  player.error = error || null;
+  tuner.push({ type: 'playing', playing: player.clip, playError: player.error });
+}
+
+function play(clip) {
+  if (!subscriberCount()) return 'Open the Soundbar app on the TV first';
+  broadcast({ type: 'play', clip: clip });
+  setPlaying(clip, null);
+  return null;
+}
+
+function stop() {
+  broadcast({ type: 'stop' });
+  setPlaying(null, null);
+}
+
+var tuner = new tuning.Tuner({
+  bar: bar,
+  canSet: canSet,
+  play: play,
+  stop: stop,
+  playing: function () { return player; }
+});
+
 bar.on('status', function (status, error) {
-  broadcast({ type: 'status', status: status, host: bar.host, error: error || null });
+  var ev = { type: 'status', status: status, host: bar.host, error: error || null };
+  broadcast(ev);
+  tuner.push({ type: 'status', status: status, host: bar.host, error: error || null });
 });
 
 bar.on('update', function (msg, data) {
   broadcast({ type: 'update', msg: msg, data: data });
+  tuner.push({ type: 'update', msg: msg, data: data });
 });
 
 // ---------- methods ----------
@@ -82,6 +122,7 @@ events.on('request', function (message) {
     subscribers[message.uniqueToken] = message;
     wantAlive = true;
     syncKeepAlive();
+    tuner.start(function () {});
   }
   message.respond({
     returnValue: true,
@@ -100,6 +141,8 @@ events.on('cancel', function (message) {
   delete subscribers[message.uniqueToken];
   if (!subscriberCount()) {
     wantAlive = false;
+    setPlaying(null, null);
+    tuner.stop();
     bar.disconnect();
     syncKeepAlive();
   }
@@ -122,7 +165,7 @@ service.register('reconnect', function (message) {
 
 service.register('set', function (message) {
   var p = message.payload || {};
-  if (!SETTABLE[p.msg] || !p.data || typeof p.data !== 'object') {
+  if (!canSet(p.msg) || !p.data || typeof p.data !== 'object') {
     message.respond({ returnValue: false, errorText: 'Unknown setting' });
     return;
   }
@@ -153,4 +196,38 @@ service.register('scan', function (message) {
     if (err) message.respond({ returnValue: false, errorText: err.message });
     else message.respond({ returnValue: true, found: found, ranges: ranges });
   });
+});
+
+service.register('tuneInfo', function (message) {
+  var send = function () {
+    var info = tuner.info();
+    info.returnValue = true;
+    info.playing = player.clip;
+    message.respond(info);
+  };
+  if (tuner.server) send();
+  else tuner.start(send);
+});
+
+service.register('play', function (message) {
+  var clip = (message.payload || {}).clip;
+  if (tuning.CLIPS.indexOf(clip) === -1) {
+    message.respond({ returnValue: false, errorText: 'Unknown test sound' });
+    return;
+  }
+  var problem = play(clip);
+  message.respond(problem ? { returnValue: false, errorText: problem } : { returnValue: true });
+});
+
+service.register('stop', function (message) {
+  stop();
+  message.respond({ returnValue: true });
+});
+
+service.register('playerState', function (message) {
+  var p = message.payload || {};
+  if (p.error) setPlaying(null, String(p.error));
+  else if (p.clip === null || p.clip === undefined) setPlaying(null, null);
+  else if (tuning.CLIPS.indexOf(p.clip) !== -1) setPlaying(p.clip, null);
+  message.respond({ returnValue: true });
 });

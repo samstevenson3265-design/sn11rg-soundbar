@@ -312,3 +312,39 @@ footer b { color: var(--text); font-weight: 700; margin-right: 6px; }
   text-align: center;
 }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+/* ---------- tune tab ---------- */
+
+#rows.tab-tune {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 520px;
+  column-gap: 28px;
+  align-content: start;
+}
+#rows.tab-tune > * { grid-column: 1; }
+#rows.tab-tune > .qr-card { grid-column: 2; grid-row: 1 / span 12; align-self: start; }
+
+.qr-card {
+  background: var(--surface);
+  border-radius: 22px;
+  padding: 28px;
+  text-align: center;
+}
+.qr { display: flex; justify-content: center; margin-bottom: 18px; }
+.qr svg { border-radius: 12px; width: 296px; height: 296px; }
+.qr-title { font-size: 32px; font-weight: 700; }
+.qr-url { font-size: 26px; color: var(--accent); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.qr-help { font-size: 23px; color: var(--muted); margin-top: 14px; line-height: 1.4; }
+.qr-help b { color: var(--text); }
+
+.row.active .btn { background: var(--accent); color: #062521; }
+
+#player {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 2px;
+  height: 2px;
+  opacity: 0.01;
+  pointer-events: none;
+}

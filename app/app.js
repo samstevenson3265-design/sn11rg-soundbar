@@ -16,12 +16,34 @@
     'FM', 'USB', 'USB 2', 'eARC (TV)'];
   var DEFAULT_INPUTS = [20, 6, 4, 1, 0, 18];
 
+  // Speaker level settings, in the order LG's app shows them. Others the
+  // soundbar reports (any i_<name>_level) are added automatically.
+  var KNOWN_LEVELS = [
+    { key: 'i_woofer_level', label: 'Subwoofer', min: -15, max: 6, always: true },
+    { key: 'i_center_level', label: 'Centre', hint: 'Dialogue', min: -6, max: 6, always: true },
+    { key: 'i_top_level', label: 'Overhead', hint: 'Up-firing speakers on the bar', min: -6, max: 6, always: true },
+    { key: 'i_side_level', label: 'Side', min: -6, max: 6 },
+    { key: 'i_rear_level', label: 'Rear', min: -6, max: 6, always: true },
+    { key: 'i_rear_top_level', label: 'Rear overhead', min: -6, max: 6 }
+  ];
+  var LEVEL_GUESS = { side: 'Side', wide: 'Side', rear_top: 'Rear overhead', top_rear: 'Rear overhead', rear_height: 'Rear overhead', rtop: 'Rear overhead' };
+
+  var CLIPS = [
+    { id: 'front-left', name: 'Front left', hint: 'Reference' },
+    { id: 'centre', name: 'Centre', hint: 'Match with the Centre level' },
+    { id: 'front-right', name: 'Front right', hint: 'Should match front left' },
+    { id: 'subwoofer', name: 'Subwoofer', hint: 'Match with the Subwoofer level' },
+    { id: 'surround-left', name: 'Surround left', hint: 'Side or Rear level' },
+    { id: 'surround-right', name: 'Surround right', hint: 'Side or Rear level' }
+  ];
+
   // ---------------------------------------------------------------- state
 
   var S = { status: 'idle', host: '', error: null, d: {}, serviceDown: false };
   var locks = {};       // "MSG.key" -> time until which incoming values are ignored
   var pending = {};     // "MSG.key" -> timer for a queued send
   var scan = { running: false, done: false, found: [], ranges: [], error: null };
+  var tune = { url: null, error: null, playing: null, playError: null };
   var ui = { tab: 0, zone: 'rows', row: 0, editing: false, overlay: false, hold: 0, jumpOnConnect: false };
   var bridges = [];     // keep luna bridges alive until they answer
 
@@ -88,10 +110,15 @@
       var st = res.state || {};
       Object.keys(st).forEach(function (msg) { applyUpdate(msg, st[msg]); });
       setStatus(res);
+      loadTuneInfo();
     } else if (res.type === 'status') {
       setStatus(res);
     } else if (res.type === 'update') {
       applyUpdate(res.msg, res.data || {});
+    } else if (res.type === 'play') {
+      playClip(res.clip);
+    } else if (res.type === 'stop') {
+      stopClip();
     }
     render();
   }
@@ -140,6 +167,60 @@
     render();
   }
 
+  // ---------------------------------------------------------------- test clips
+
+  var player = document.getElementById('player');
+
+  function playClip(clip) {
+    tune.playing = clip;
+    tune.playError = null;
+    player.loop = true;
+    player.src = 'clips/' + clip + '.mp4';
+    var p = player.play();
+    if (p && p.catch) {
+      p.catch(function (e) { reportPlayError(clip, e && e.message ? e.message : 'playback refused'); });
+    }
+  }
+
+  function stopClip() {
+    tune.playing = null;
+    try { player.pause(); } catch (e) { /* ignore */ }
+    player.removeAttribute('src');
+    try { player.load(); } catch (e) { /* ignore */ }
+  }
+
+  function reportPlayError(clip, why) {
+    if (tune.playing !== clip) return;
+    var text = 'The TV couldn\'t play the test sound (' + why + ')';
+    tune.playing = null;
+    tune.playError = text;
+    luna('playerState', { error: text });
+    toast(text);
+    render();
+  }
+
+  player.addEventListener('playing', function () {
+    if (tune.playing) luna('playerState', { clip: tune.playing });
+  });
+
+  player.addEventListener('error', function () {
+    if (!tune.playing) return;
+    var code = player.error ? player.error.code : '?';
+    reportPlayError(tune.playing, 'error ' + code);
+  });
+
+  function loadTuneInfo() {
+    luna('tuneInfo', {}, function (res) {
+      if (res.returnValue) {
+        tune.url = res.url || null;
+        tune.error = res.error || null;
+      } else {
+        tune.error = res.errorText || 'Couldn\'t start the phone page';
+      }
+      render();
+    });
+  }
+
   // ---------------------------------------------------------------- formatting
 
   function fmtDb(v) {
@@ -186,6 +267,32 @@
   function currentEq() { return getAny([['EQ_VIEW_INFO', 'i_curr_eq'], ['SETTING_VIEW_INFO', 'i_curr_eq']]); }
   function currentInput() { return getAny([['FUNC_VIEW_INFO', 'i_curr_func'], ['SPK_LIST_VIEW_INFO', 'i_curr_func']]); }
 
+  function levelRows() {
+    var st = S.d.SETTING_VIEW_INFO || {};
+    var list = [];
+    var seen = {};
+    KNOWN_LEVELS.forEach(function (k) {
+      seen[k.key] = true;
+      if (k.always || st[k.key] !== undefined) list.push(k);
+    });
+    Object.keys(st).forEach(function (key) {
+      var m = /^i_(.+)_level$/.exec(key);
+      if (!m || seen[key]) return;
+      var name = m[1];
+      list.push({
+        key: key, min: -6, max: 6,
+        label: LEVEL_GUESS[name] || name.replace(/_/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); })
+      });
+    });
+    return list.map(function (k) {
+      var base = k.key.replace(/^i_/, '').replace(/_level$/, '');
+      return range({
+        label: k.label, hint: k.hint, msg: 'SETTING_VIEW_INFO', key: k.key,
+        minKey: 'i_' + base + '_min', maxKey: 'i_' + base + '_max', min: k.min, max: k.max, fmt: fmtDb
+      });
+    });
+  }
+
   function soundRows() {
     return [
       range({ label: 'Volume', msg: 'SPK_LIST_VIEW_INFO', key: 'i_vol', minKey: 'i_vol_min', maxKey: 'i_vol_max', min: 0, max: 40, fmt: fmtPlain }),
@@ -204,20 +311,33 @@
   }
 
   function speakerRows() {
-    return [
-      range({ label: 'Subwoofer', msg: 'SETTING_VIEW_INFO', key: 'i_woofer_level', minKey: 'i_woofer_min', maxKey: 'i_woofer_max', min: -15, max: 6, fmt: fmtDb }),
-      range({ label: 'Centre', hint: 'Dialogue', msg: 'SETTING_VIEW_INFO', key: 'i_center_level', minKey: 'i_center_min', maxKey: 'i_center_max', min: -6, max: 6, fmt: fmtDb }),
-      range({ label: 'Rear', msg: 'SETTING_VIEW_INFO', key: 'i_rear_level', minKey: 'i_rear_min', maxKey: 'i_rear_max', min: -6, max: 6, fmt: fmtDb }),
-      range({ label: 'Height', hint: 'Up-firing speakers', msg: 'SETTING_VIEW_INFO', key: 'i_top_level', minKey: 'i_top_min', maxKey: 'i_top_max', min: -6, max: 6, fmt: fmtDb }),
+    return levelRows().concat([
       toggle({ label: 'Rear speakers', hint: 'Wireless rears on or off', msg: 'SETTING_VIEW_INFO', key: 'b_rear' }),
-      toggle({ label: 'DTS Neural:X', hint: 'Spreads ordinary sound into the height speakers', msg: 'SETTING_VIEW_INFO', key: 'b_neuralx' }),
-      button({
-        label: 'Test tone', hint: 'Plays the soundbar\'s built-in test tone', btn: 'Play',
+      toggle({ label: 'DTS Neural:X', hint: 'Spreads ordinary sound into the height speakers', msg: 'SETTING_VIEW_INFO', key: 'b_neuralx' })
+    ]);
+  }
+
+  function tuneRows() {
+    var rows = [{ type: 'qr' }];
+    CLIPS.forEach(function (c) {
+      var on = tune.playing === c.id;
+      rows.push(button({
+        label: c.name, hint: c.hint, btn: on ? 'Playing — stop' : 'Play', active: on,
         action: function () {
-          luna('testTone', {}, function (res) { toast(res.returnValue ? 'Test tone sent' : (res.errorText || 'Could not play the tone')); });
+          if (tune.playing === c.id) luna('stop', {});
+          else luna('play', { clip: c.id }, function (res) { if (!res.returnValue) toast(res.errorText || 'Couldn\'t play that'); });
         }
-      })
-    ];
+      }));
+    });
+    rows.push(button({ label: 'Stop', btn: 'Stop', action: function () { luna('stop', {}); } }));
+    rows.push(button({
+      label: 'Soundbar\'s own test tone', btn: 'Play',
+      action: function () {
+        luna('testTone', {}, function (res) { toast(res.returnValue ? 'Test tone sent' : (res.errorText || 'Could not play the tone')); });
+      }
+    }));
+    if (tune.playError) rows.push(note(tune.playError, 'bad'));
+    return rows;
   }
 
   function delayRows() {
@@ -297,18 +417,19 @@
   }
 
   var TABS = [
-    { label: 'Sound', rows: soundRows },
-    { label: 'Speakers', rows: speakerRows },
-    { label: 'Delay', rows: delayRows },
-    { label: 'Input', rows: inputRows },
-    { label: 'Settings', rows: settingsRows },
-    { label: 'Connection', rows: connectionRows }
+    { id: 'sound', label: 'Sound', rows: soundRows },
+    { id: 'speakers', label: 'Speakers', rows: speakerRows },
+    { id: 'tune', label: 'Tune', rows: tuneRows, onShow: loadTuneInfo },
+    { id: 'delay', label: 'Delay', rows: delayRows },
+    { id: 'input', label: 'Input', rows: inputRows },
+    { id: 'settings', label: 'Settings', rows: settingsRows },
+    { id: 'connection', label: 'Connection', rows: connectionRows }
   ];
-  var CONNECTION_TAB = 5;
+  var CONNECTION_TAB = TABS.length - 1;
 
   var rows = [];
 
-  function focusable(r) { return r.type !== 'note' && r.type !== 'section'; }
+  function focusable(r) { return r.type !== 'note' && r.type !== 'section' && r.type !== 'qr'; }
 
   // ---------------------------------------------------------------- rendering
 
@@ -374,6 +495,7 @@
       return rowHtml(r, i, focused, connected);
     }).join('');
     var box = document.getElementById('rows');
+    box.className = 'tab-' + TABS[ui.tab].id;
     box.innerHTML = html;
     var f = box.querySelector('.row.focused');
     if (f && f.scrollIntoView) f.scrollIntoView({ block: 'nearest' });
@@ -392,13 +514,34 @@
       (hint ? '<span class="hint">' + esc(hint) + '</span>' : '') + '</div>';
   }
 
+  var qrCache = { url: null, svg: '' };
+
+  function qrHtml() {
+    var body;
+    if (tune.url && window.QR) {
+      if (qrCache.url !== tune.url) {
+        qrCache.url = tune.url;
+        try { qrCache.svg = window.QR.svg(tune.url, 8); } catch (e) { qrCache.svg = ''; }
+      }
+      body = '<div class="qr">' + qrCache.svg + '</div>' +
+        '<div class="qr-title">Scan with your phone</div>' +
+        '<div class="qr-url">' + esc(tune.url) + '</div>' +
+        '<div class="qr-help">Sit in your usual spot, play <b>Front left</b>, then match each speaker to it.</div>';
+    } else {
+      body = '<div class="qr-title">Phone page</div><div class="qr-help">' +
+        esc(tune.error || 'Starting…') + '</div>';
+    }
+    return '<div class="qr-card">' + body + '</div>';
+  }
+
   function rowHtml(r, i, focused, connected) {
     if (r.type === 'note') return '<div class="note ' + r.cls + '">' + esc(r.text) + '</div>';
     if (r.type === 'section') return '<div class="section">' + esc(r.text) + '</div>';
+    if (r.type === 'qr') return qrHtml();
 
     var v = r.value ? r.value() : undefined;
     var missing = connected && r.value && v === undefined;
-    var cls = 'row t-' + r.type + (focused ? ' focused' : '') + (missing ? ' missing' : '');
+    var cls = 'row t-' + r.type + (focused ? ' focused' : '') + (missing ? ' missing' : '') + (r.active ? ' active' : '');
     var open = '<div class="' + cls + '" data-i="' + i + '">';
     var extra = missing ? 'Not reported by soundbar' : '';
 
@@ -491,6 +634,7 @@
     if (i === ui.tab) return;
     ui.tab = i;
     ui.row = 0;
+    if (TABS[i].onShow) TABS[i].onShow();
     render();
   }
 
@@ -499,7 +643,7 @@
     if (!r) return;
     if (r.type === 'range') {
       var lo = r.lo(), hi = r.hi();
-      var cur = num(r.value(), r.type === 'range' && lo < 0 ? 0 : lo);
+      var cur = num(r.value(), lo < 0 ? 0 : lo);
       var step = fast && r.bigStep ? r.bigStep : (r.step || 1);
       var next = clamp(cur + dir * step, lo, hi);
       if (next !== cur || r.value() === undefined) setValue(r.msg, r.key, next, 200);
@@ -599,6 +743,7 @@
   function goBack() {
     if (ui.overlay) { closeRaw(); return; }
     if (ui.zone === 'rows') { ui.zone = 'tabs'; render(); return; }
+    if (tune.playing) luna('stop', {});
     if (window.PalmSystem && window.PalmSystem.platformBack) window.PalmSystem.platformBack();
     else window.close();
   }
