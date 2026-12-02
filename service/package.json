@@ -1,0 +1,8 @@
+{
+  "name": "com.sam.sn11rg.service",
+  "version": "1.0.0",
+  "description": "Talks to the LG SN11RG soundbar over the local network",
+  "main": "service.js",
+  "author": "Sam",
+  "license": "Apache-2.0"
+}

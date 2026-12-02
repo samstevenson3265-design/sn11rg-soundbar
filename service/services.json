@@ -1,0 +1,10 @@
+{
+  "id": "com.sam.sn11rg.service",
+  "description": "SN11RG soundbar control service",
+  "services": [
+    {
+      "name": "com.sam.sn11rg.service",
+      "description": "SN11RG soundbar control service"
+    }
+  ]
+}
