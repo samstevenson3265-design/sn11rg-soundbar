@@ -1,3 +1,4 @@
 dist/
 *.ipk
+!webosbrew/*.ipk
 .DS_Store
